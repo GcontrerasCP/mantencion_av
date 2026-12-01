@@ -160,7 +160,15 @@
 /* ════════ CONFIGURACIÓN ════════ */
 const PORTAL_URL = "https://mvitacura.maps.arcgis.com";
 const CLIENT_ID  = "of69sPFLDkWR5gDE";   // ID de cliente de la app registrada en ArcGIS Online
-const LAYER_URL  = "https://services3.arcgis.com/5vLt4epekc6aLljO/arcgis/rest/services/service_b597ec73b3a340a48e98d671fb3be53e/FeatureServer/0";
+
+/* ACCESO SIN INICIO DE SESIÓN
+   - API_KEY: pegue aquí una clave de API (credencial de desarrollador) con acceso al ítem de la capa.
+     Si tiene valor, la ficha NO pide iniciar sesión.
+   - REQUIERE_LOGIN = false: use esto si la capa (o una vista de ella) está compartida como pública.
+   Si API_KEY está vacía y REQUIERE_LOGIN = true, se pide iniciar sesión con ArcGIS (OAuth). */
+const API_KEY        = "";
+const REQUIERE_LOGIN = false;
+const LAYER_URL  = "https://services3.arcgis.com/5vLt4epekc6aLljO/arcgis/rest/services/Mantencion_AV_vista_ficha/FeatureServer/0";   // vista pública de solo lectura
 const DASHBOARD_URL = "https://mvitacura.maps.arcgis.com/apps/dashboards/819eaf3632864fc19d7f936e4b60470a";
 const MAP_ZOOM   = 17;   // acercamiento del mapa de ubicación
 const LOGO_URL   = "";   // opcional: URL de un logo (png/svg) para el encabezado
@@ -299,8 +307,11 @@ function mostrarMsg(txt, tipo) { const m = $("msg"); m.textContent = txt; m.clas
 })();
 
 require(["esri/identity/OAuthInfo", "esri/identity/IdentityManager", "esri/layers/FeatureLayer",
-         "esri/Map", "esri/views/MapView", "esri/Graphic", "esri/core/reactiveUtils"],
-function (OAuthInfo, esriId, FeatureLayer, EsriMap, MapView, Graphic, reactiveUtils) {
+         "esri/Map", "esri/views/MapView", "esri/Graphic", "esri/core/reactiveUtils", "esri/config"],
+function (OAuthInfo, esriId, FeatureLayer, EsriMap, MapView, Graphic, reactiveUtils, esriConfig) {
+
+  const SIN_LOGIN = !!API_KEY || !REQUIERE_LOGIN;
+  if (API_KEY) esriConfig.apiKey = API_KEY;
 
   // Genera una imagen estática del mapa (se imprime bien, a diferencia de un mapa interactivo)
   async function imagenMapa(punto, basemap) {
@@ -330,10 +341,11 @@ function (OAuthInfo, esriId, FeatureLayer, EsriMap, MapView, Graphic, reactiveUt
     return geo;
   }
 
-  esriId.registerOAuthInfos([new OAuthInfo({ appId: CLIENT_ID, portalUrl: PORTAL_URL, popup: false, flowType: "auto" })]);
+  if (!SIN_LOGIN) esriId.registerOAuthInfos([new OAuthInfo({ appId: CLIENT_ID, portalUrl: PORTAL_URL, popup: false, flowType: "auto" })]);
   const layer = new FeatureLayer({ url: LAYER_URL });
 
   async function asegurarSesion() {
+    if (SIN_LOGIN) return;
     try { await esriId.checkSignInStatus(PORTAL_URL + "/sharing"); }
     catch { await esriId.getCredential(PORTAL_URL + "/sharing"); }  // redirige al login de ArcGIS Online
   }
@@ -351,7 +363,7 @@ function (OAuthInfo, esriId, FeatureLayer, EsriMap, MapView, Graphic, reactiveUt
       let fotos = [];
       try {
         const att = await layer.queryAttachments({ objectIds: [oid] });
-        const cred = esriId.findCredential(LAYER_URL);
+        const cred = API_KEY ? { token: API_KEY } : esriId.findCredential(LAYER_URL);
         fotos = (att[oid] || []).filter(x => /^image\//.test(x.contentType))
           .map(x => ({ name: x.name, src: x.url + (cred ? (x.url.includes("?") ? "&" : "?") + "token=" + cred.token : "") }));
       } catch (e) { /* sin adjuntos */ }
