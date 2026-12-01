@@ -135,7 +135,6 @@
   <div class="report-actions">
     <span class="ra-title">Ficha de inspección · Áreas Verdes</span>
     <div class="ra-buttons">
-      <button class="btn ghost" id="btn-back">← Nueva consulta</button>
       <button class="btn" onclick="window.print()">⎙ Imprimir / PDF</button>
     </div>
   </div>
@@ -295,10 +294,15 @@ function (OAuthInfo, esriId, FeatureLayer) {
 
   $("btn-generate").onclick = () => generar($("oid-input").value);
   $("oid-input").addEventListener("keydown", e => { if (e.key === "Enter") generar($("oid-input").value); });
-  $("btn-back").onclick = () => { $("report-screen").style.display = "none"; $("search-screen").style.display = "flex"; };
 
-  const oid = new URLSearchParams(location.search).get("oid");
-  if (oid) { $("oid-input").value = oid; generar(oid); }
+  // El oid llega desde el dashboard (?oid=). Se guarda en sessionStorage para no perderlo
+  // cuando el login OAuth de ArcGIS redirige de vuelta a la página sin el parámetro.
+  const oidUrl = new URLSearchParams(location.search).get("oid");
+  if (oidUrl) sessionStorage.setItem("ficha_oid", oidUrl);
+  const oid = oidUrl || sessionStorage.getItem("ficha_oid");
+  if (oid) {
+    $("oid-input").value = oid; generar(oid);
+  }
   else { $("search-screen").style.display = "flex"; }
 });
 </script>
