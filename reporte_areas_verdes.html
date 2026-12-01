@@ -101,6 +101,17 @@
 
   .ftr { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; background:#f7fafa; border-top:1px solid var(--line); padding:7px 20px; font-size:10px; letter-spacing:1px; color:var(--ink2); text-transform:uppercase; }
 
+  /* ── Ubicación ── */
+  .ubic { display:grid; grid-template-columns: 1.7fr 1fr; gap:12px; align-items:stretch; }
+  .ubic .mapa { border:1px solid var(--line); border-radius:6px; overflow:hidden; background:var(--neu-bg); min-height:220px; display:flex; align-items:center; justify-content:center; color:var(--ink2); font-size:11px; }
+  .ubic .mapa img { display:block; width:100%; height:auto; }
+  .ubic .coords { border:1px solid var(--line); border-radius:6px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
+  .ubic .c-lbl { font-size:10px; letter-spacing:1.5px; text-transform:uppercase; color:var(--ink2); }
+  .ubic .c-val { font-family:'Share Tech Mono',monospace; font-size:14px; color:var(--ink); }
+  .ubic .c-sub { font-family:'Share Tech Mono',monospace; font-size:11px; color:var(--ink2); }
+  .ubic .c-ref { font-size:10px; color:var(--ink2); margin-top:auto; }
+  #mapa-tmp { position:absolute; left:-10000px; top:0; width:900px; height:480px; }
+
   /* ── Impresión ── */
   @media print {
     @page { size: A4; margin: 10mm; }
@@ -135,11 +146,14 @@
   <div class="report-actions">
     <span class="ra-title">Ficha de inspección · Áreas Verdes</span>
     <div class="ra-buttons">
+      <button class="btn ghost" id="btn-dash">← Volver al dashboard</button>
       <button class="btn" onclick="window.print()">⎙ Imprimir / PDF</button>
     </div>
   </div>
   <div class="report-wrap"><div class="card" id="card"></div></div>
 </div>
+
+<div id="mapa-tmp"></div>
 
 <script src="https://js.arcgis.com/4.31/"></script>
 <script>
@@ -147,6 +161,8 @@
 const PORTAL_URL = "https://mvitacura.maps.arcgis.com";
 const CLIENT_ID  = "of69sPFLDkWR5gDE";   // ID de cliente de la app registrada en ArcGIS Online
 const LAYER_URL  = "https://services3.arcgis.com/5vLt4epekc6aLljO/arcgis/rest/services/service_b597ec73b3a340a48e98d671fb3be53e/FeatureServer/0";
+const DASHBOARD_URL = "https://mvitacura.maps.arcgis.com/apps/dashboards/819eaf3632864fc19d7f936e4b60470a";
+const MAP_ZOOM   = 17;   // acercamiento del mapa de ubicación
 const LOGO_URL   = "";   // opcional: URL de un logo (png/svg) para el encabezado
 const ORG_NAME   = "Municipalidad de Vitacura";
 const DOC_NAME   = "Control de Mantención de Áreas Verdes";
@@ -201,7 +217,27 @@ function fecha(ms) {
   };
 }
 
-function render(a, fotos) {
+function gms(dec, pos, neg) {
+  const h = dec < 0 ? neg : pos; dec = Math.abs(dec);
+  const g = Math.floor(dec), mf = (dec - g) * 60, m = Math.floor(mf), sg = ((mf - m) * 60).toFixed(1);
+  return `${g}° ${String(m).padStart(2,"0")}' ${sg.padStart(4,"0")}" ${h}`;
+}
+
+function ubicacionHTML(geo) {
+  if (!geo) return "";
+  const mapa = geo.img ? `<img src="${geo.img}" alt="Mapa de ubicación">` : "Mapa no disponible";
+  return `<div class="sec"><div class="sec-title">Ubicación del registro</div>
+    <div class="ubic">
+      <div class="mapa">${mapa}</div>
+      <div class="coords">
+        <div><div class="c-lbl">Latitud</div><div class="c-val">${geo.lat.toFixed(6)}</div><div class="c-sub">${gms(geo.lat,"N","S")}</div></div>
+        <div><div class="c-lbl">Longitud</div><div class="c-val">${geo.lon.toFixed(6)}</div><div class="c-sub">${gms(geo.lon,"E","O")}</div></div>
+        <div class="c-ref">Sistema de referencia: WGS 84 (EPSG:4326)</div>
+      </div>
+    </div></div>`;
+}
+
+function render(a, fotos, geo) {
   const f = fecha(a.Fec_hora);
   let acciones = 0;
   SECCIONES.forEach(s => s.items.forEach(([c]) => { if (VALORES_ACCION.includes(String(a[c] ?? "").trim())) acciones++; }));
@@ -239,6 +275,7 @@ function render(a, fotos) {
     <div class="kpi ${alertas ? "bad" : "ok"}"><div class="k-lbl">Ítems con alerta</div><div class="k-val">${alertas}</div><div class="k-sub">Marcados en rojo en la ficha</div></div>
   </div>
   <div class="body">
+    ${ubicacionHTML(geo)}
     ${secciones}
     ${fotosHTML}
     <div class="firmas">
@@ -251,8 +288,47 @@ function render(a, fotos) {
 
 function mostrarMsg(txt, tipo) { const m = $("msg"); m.textContent = txt; m.className = tipo || ""; if (!txt) m.style.display = "none"; else m.style.display = ""; }
 
-require(["esri/identity/OAuthInfo", "esri/identity/IdentityManager", "esri/layers/FeatureLayer"],
-function (OAuthInfo, esriId, FeatureLayer) {
+// Guarda el oid y limpia la URL ANTES del login: así el redirect_uri que se envía a ArcGIS
+// es exactamente la URL de la página (sin ?oid=), igual a la registrada en la aplicación.
+(function () {
+  const q = new URLSearchParams(location.search);
+  if (q.get("oid") && !q.get("code")) {
+    sessionStorage.setItem("ficha_oid", q.get("oid"));
+    history.replaceState(null, "", location.pathname);
+  }
+})();
+
+require(["esri/identity/OAuthInfo", "esri/identity/IdentityManager", "esri/layers/FeatureLayer",
+         "esri/Map", "esri/views/MapView", "esri/Graphic", "esri/core/reactiveUtils"],
+function (OAuthInfo, esriId, FeatureLayer, EsriMap, MapView, Graphic, reactiveUtils) {
+
+  // Genera una imagen estática del mapa (se imprime bien, a diferencia de un mapa interactivo)
+  async function imagenMapa(punto, basemap) {
+    const view = new MapView({
+      container: "mapa-tmp", map: new EsriMap({ basemap }),
+      center: punto, zoom: MAP_ZOOM, ui: { components: [] }
+    });
+    try {
+      view.graphics.add(new Graphic({ geometry: punto, symbol: {
+        type: "simple-marker", style: "circle", size: 16, color: [208, 56, 106, 0.95],
+        outline: { color: [255, 255, 255, 1], width: 2.5 } } }));
+      await view.when();
+      await reactiveUtils.whenOnce(() => !view.updating);
+      const shot = await view.takeScreenshot({ format: "png", width: 900, height: 480 });
+      return shot.dataUrl;
+    } finally { view.destroy(); }
+  }
+
+  async function ubicacion(geom) {
+    if (!geom) return null;
+    const p = geom.type === "point" ? geom : (geom.centroid || geom.extent?.center);
+    if (!p) return null;
+    const geo = { lat: p.latitude ?? p.y, lon: p.longitude ?? p.x, img: null };
+    for (const bm of ["streets-vector", "osm"]) {
+      try { geo.img = await imagenMapa(p, bm); break; } catch (e) { console.warn("Mapa base no disponible:", bm, e); }
+    }
+    return geo;
+  }
 
   esriId.registerOAuthInfos([new OAuthInfo({ appId: CLIENT_ID, portalUrl: PORTAL_URL, popup: false, flowType: "auto" })]);
   const layer = new FeatureLayer({ url: LAYER_URL });
@@ -268,7 +344,7 @@ function (OAuthInfo, esriId, FeatureLayer) {
     mostrarMsg("Consultando la capa…", "load");
     try {
       await asegurarSesion();
-      const r = await layer.queryFeatures({ where: `objectid = ${oid}`, outFields: ["*"], returnGeometry: false });
+      const r = await layer.queryFeatures({ where: `objectid = ${oid}`, outFields: ["*"], returnGeometry: true, outSpatialReference: { wkid: 4326 } });
       if (!r.features.length) { mostrarMsg(`⚠ No existe el registro N° ${oid}.`, "err"); $("search-screen").style.display = "flex"; return; }
       const a = r.features[0].attributes;
 
@@ -280,7 +356,11 @@ function (OAuthInfo, esriId, FeatureLayer) {
           .map(x => ({ name: x.name, src: x.url + (cred ? (x.url.includes("?") ? "&" : "?") + "token=" + cred.token : "") }));
       } catch (e) { /* sin adjuntos */ }
 
-      $("card").innerHTML = render(a, fotos);
+      mostrarMsg("Generando mapa de ubicación…", "load");
+      let geo = null;
+      try { geo = await ubicacion(r.features[0].geometry); } catch (e) { console.warn(e); }
+
+      $("card").innerHTML = render(a, fotos, geo);
       document.title = `Ficha ${oid} — ${a.Nom_Plaza || "Área verde"}`;
       $("search-screen").style.display = "none";
       $("report-screen").style.display = "block";
@@ -292,14 +372,18 @@ function (OAuthInfo, esriId, FeatureLayer) {
     }
   }
 
+  // Volver al dashboard: si la ficha se abrió en otra pestaña desde el dashboard, la cierra;
+  // si no, navega al dashboard.
+  $("btn-dash").onclick = () => {
+    if (window.opener && !window.opener.closed) { window.close(); }
+    location.href = DASHBOARD_URL;
+  };
+
   $("btn-generate").onclick = () => generar($("oid-input").value);
   $("oid-input").addEventListener("keydown", e => { if (e.key === "Enter") generar($("oid-input").value); });
 
-  // El oid llega desde el dashboard (?oid=). Se guarda en sessionStorage para no perderlo
-  // cuando el login OAuth de ArcGIS redirige de vuelta a la página sin el parámetro.
-  const oidUrl = new URLSearchParams(location.search).get("oid");
-  if (oidUrl) sessionStorage.setItem("ficha_oid", oidUrl);
-  const oid = oidUrl || sessionStorage.getItem("ficha_oid");
+  // El oid llega desde el dashboard (?oid=) y quedó guardado en sessionStorage al cargar.
+  const oid = sessionStorage.getItem("ficha_oid");
   if (oid) {
     $("oid-input").value = oid; generar(oid);
   }
